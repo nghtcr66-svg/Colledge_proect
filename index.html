@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>CryptoNotes | Мои Заметки</title>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <style>
+        body { font-family: sans-serif; background: #f0f2f5; display: flex; justify-content: center; padding: 20px; }
+        #app { width: 100%; max-width: 500px; }
+        .card { background: white; padding: 20px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); margin-bottom: 20px; }
+        input, textarea { width: 100%; padding: 10px; margin: 5px 0; border: 1px solid #ccc; border-radius: 5px; box-sizing: border-box; }
+        button { width: 100%; padding: 10px; background: #007bff; color: white; border: none; border-radius: 5px; cursor: pointer; font-weight: bold; }
+        button:hover { background: #0056b3; }
+        .note-content { background: #fff9c4; padding: 15px; border-radius: 5px; margin-top: 15px; border-left: 5px solid #fbc02d; }
+        .error { color: red; font-size: 0.8rem; }
+    </style>
+</head>
+<body>
+
+<div id="app">
+    <div class="card" v-if="!user">
+        <h2>Логин / Регистрация</h2>
+        <input v-model="auth.name" placeholder="Ваше имя">
+        <input v-model="auth.password" type="password" placeholder="Пароль">
+        <input v-model="auth.code_frase" placeholder="Секретная фраза">
+        <button @click="handleLogin">Войти в систему</button>
+    </div>
+
+    <div v-else>
+        <div style="display: flex; justify-content: space-between; margin-bottom: 10px;">
+            <span>Вы вошли как: <b>{{ user.name }}</b></span>
+            <button @click="logout" style="width: auto; padding: 5px 10px; background: #dc3545;">Выйти</button>
+        </div>
+
+        <div class="card">
+            <h2>Создать заметку</h2>
+            <textarea v-model="newNote.text" placeholder="Текст вашей секретной заметки..."></textarea>
+            <label>
+                <input type="checkbox" v-model="newNote.is_private"> Приватная заметка
+            </label>
+            <input v-if="newNote.is_private" v-model="newNote.password" type="password" placeholder="Пароль для этой заметки">
+            <button @click="createTask">Зашифровать и сохранить</button>
+            
+            <div v-if="savedPath" style="margin-top: 10px; font-weight: bold; color: green;">
+                Путь к заметке: <br>
+                <code style="background: #eee; padding: 5px; display: block;">{{ savedPath }}</code>
+            </div>    
+
+    <div class="card">
+        <h2>Найти заметку</h2>
+        <input v-model="search.path" placeholder="Введите путь (хэш)">
+        <input v-model="search.password" type="password" placeholder="Пароль (если заметка приватная)">
+        <button @click="getTask" style="background: #28a745;">Открыть заметку</button>
+
+        <div v-if="foundNote" class="note-content">
+            <p>{{ foundNote.text }}</p>
+        </div>
+    </div>
+</div>
+</div>
+
+<script>
+    const { createApp, ref, onMounted } = Vue;
+
+    createApp({
+        setup() {
+            // Данные пользователя (грузим из памяти браузера при старте)
+            const user = ref(JSON.parse(localStorage.getItem('user')));
+            const auth = ref({ name: '', password: '', code_frase: '' });
+            
+            // Данные новой заметки
+            const newNote = ref({ text: '', is_private: false, password: '' });
+            const savedPath = ref('');
+
+            // Данные для поиска
+            const search = ref({ path: '', password: '' });
+            const foundNote = ref(null);
+
+            // --- ФУНКЦИЯ ВХОДА ---
+            const handleLogin = async () => {
+                try {
+                    const response = await fetch('/api/users/create_user', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(auth.value)
+                    });
+                    const data = await response.json();
+if (response.ok) {
+                        // Сохраняем ТОКЕН (из твоего Swagger видно, что ключ называется "token")
+                        localStorage.setItem('token', data.token);
+                        // Сохраняем ИМЯ пользователя
+                        user.value = { name: data.user_name || auth.value.name };
+                        localStorage.setItem('user', JSON.stringify(user.value));
+                        alert("Успешно вошли!");
+                    } else {
+                        alert("Ошибка: " + data.detail);
+                    }
+                } catch (err) {
+                    alert("Сервер не отвечает");
+                }
+            };
+
+            // --- ФУНКЦИЯ СОЗДАНИЯ ЗАМЕТКИ ---
+            const createTask = async () => {
+                const token = localStorage.getItem('token'); // Берем наш "пропуск"
+                try {
+                    const response = await fetch('/api/tasks/create_task', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Authorization': `Bearer ${token}` // Клеим токен в заголовки
+                        },
+                        body: JSON.stringify({
+                            text: newNote.value.text,
+                            is_private: newNote.value.is_private,
+                            password: newNote.value.password || ""
+                        })
+                    });
+                    const data = await response.json();
+                    if (response.ok) {
+                        savedPath.value = data.path; // Показываем путь пользователю
+                        alert("Заметка создана!");
+                    } else {
+                        alert("Ошибка. Возможно, нужно перезайти в аккаунт.");
+                    }
+                } catch (err) {
+                    alert("Ошибка связи с сервером");
+                }
+            };
+
+            // --- ФУНКЦИЯ ПОЛУЧЕНИЯ ЗАМЕТКИ ---
+            const getTask = async () => {
+                const token = localStorage.getItem('token');
+                const path = search.value.path;
+                const pwd = search.value.password;
+                
+                // Формируем URL. UID больше не шлем в параметрах!
+                const url = `/api/tasks/${path}?password=${pwd}`;
+
+                try {
+                    const response = await fetch(url, {
+                        method: 'GET',
+                        headers: {
+                            'Authorization': `Bearer ${token}` // Шлем токен, чтобы бэк понял, если мы автор
+                        }
+                    });
+                    const data = await response.json();
+                    if (response.ok) {
+                        foundNote.value = data;
+                    } else {
+                        alert("Нет доступа или заметка не найдена");
+                    }
+                } catch (err) {
+                    alert("Ошибка при получении");
+                }
+            };
+
+            // --- ВЫХОД ИЗ АККАУНТА ---
+            const logout = () => {
+                localStorage.clear(); // Стираем всё из памяти браузера
+                user.value = null;
+                location.reload(); // Перезагружаем страницу
+            };
+
+            return { user, auth, newNote, savedPath, search, foundNote, handleLogin, createTask, getTask, logout };
+        }
+    }).mount('#app');
+</script>
+
+</body>
+</html>
